@@ -335,6 +335,21 @@ Số ký tự bị che đếm ở `hiddenEmailChars`.
 Bắt buộc có header `X-Internal-Key` khớp biến môi trường `INTERNAL_API_KEY`
 của cả hai service, sai thì trả `403`. Không có endpoint này dành cho frontend.
 
+### payment-service — `/api/payments`
+
+| Method | Endpoint | Quyền | Mô tả |
+| --- | --- | --- | --- |
+| POST | `/api/payments/checkout-session` | JWT hoặc `X-Guest-Token` | Tạo phiên Stripe Checkout, trả `checkoutUrl` |
+| POST | `/api/payments/webhook` | Chữ ký `Stripe-Signature` | Stripe báo kết quả, chốt đơn |
+| POST | `/api/payments/vnpay/create` | JWT hoặc `X-Guest-Token` | Body `{bookingId}`. Tạo giao dịch VNPay PENDING, trả `{bookingId, txnRef, paymentUrl, amount, currency, expiresAt}` |
+| GET | `/api/payments/vnpay/ipn` | Chữ ký `vnp_SecureHash` (không JWT) | VNPay gọi server-to-server. Luôn HTTP 200 `{"RspCode","Message"}`: `00` đã ghi nhận, `01` không có giao dịch, `02` đã xử lý, `04` sai số tiền, `97` sai chữ ký, `99` lỗi khác |
+| GET | `/api/payments/vnpay/return` | Công khai (kiểm chữ ký) | Frontend gửi nguyên query `vnp_*`. Trả `{validSignature, success, bookingId, bookingCode, responseCode, bookingStatus, paymentStatus, message}`. Không cập nhật DB |
+
+Số tiền luôn lấy từ đơn ở booking-service, không nhận từ client. Bảng `payments` nằm ở booking_db;
+payment-service ghi qua API nội bộ `/api/internal/bookings/**` của booking-service (không route qua gateway):
+`POST /{bookingId}/payments` (tạo PENDING), `GET /payments/by-transaction`, `POST /payments/settle`
+(chốt idempotent, khoá dòng). Chi tiết VNPay: README mục "Thanh toán VNPay sandbox".
+
 ## 4. Ví dụ request / response
 
 ### Đăng ký
@@ -531,7 +546,7 @@ JWT_REFRESH_TOKEN_DAYS=7
 JPA_SHOW_SQL=true
 LOGIN_MAX_FAILED_ATTEMPTS=5
 LOGIN_LOCK_MINUTES=15
-CORS_ALLOWED_ORIGINS=http://localhost:3000,http://localhost:5173
+APP_CORS_ALLOWED_ORIGINS=http://localhost:3000,http://localhost:5173
 ```
 
 Xem `.env.example` để có đầy đủ chú thích.

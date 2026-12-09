@@ -70,6 +70,18 @@ public class Payment {
 	@Column(name = "created_at", nullable = false)
 	private LocalDateTime createdAt;
 
+	/**
+	 * Mã giao dịch do cổng cấp (VNPay: {@code vnp_TransactionNo}). Khác
+	 * {@link #transactionNo}: với VNPay, {@code transactionNo} là {@code vnp_TxnRef}
+	 * hệ thống tự sinh lúc tạo giao dịch PENDING.
+	 */
+	@Column(name = "gateway_transaction_no", length = 100)
+	private String gatewayTransactionNo;
+
+	/** Thời điểm cổng ghi nhận trả tiền (VNPay: {@code vnp_PayDate}). */
+	@Column(name = "paid_at")
+	private LocalDateTime paidAt;
+
 	@PrePersist
 	void onCreate() {
 		if (createdAt == null) {
@@ -150,6 +162,22 @@ public class Payment {
 
 	public void setCreatedAt(LocalDateTime createdAt) {
 		this.createdAt = createdAt;
+	}
+
+	public String getGatewayTransactionNo() {
+		return gatewayTransactionNo;
+	}
+
+	public void setGatewayTransactionNo(String gatewayTransactionNo) {
+		this.gatewayTransactionNo = gatewayTransactionNo;
+	}
+
+	public LocalDateTime getPaidAt() {
+		return paidAt;
+	}
+
+	public void setPaidAt(LocalDateTime paidAt) {
+		this.paidAt = paidAt;
 	}
 
 	public BigDecimal getRefundAmount() {

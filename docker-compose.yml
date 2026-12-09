@@ -21,8 +21,9 @@ x-common-env: &common-env
   JWT_SECRET: ${JWT_SECRET:-ride-booking-microservices-dev-secret-key-change-me-0123456789}
   # Khoá gọi API nội bộ giữa các service
   INTERNAL_API_KEY: ${INTERNAL_API_KEY:-ride-booking-internal-dev-key}
-  # Danh sách origin được phép gọi API (phân cách bằng dấu phẩy, không dùng *)
-  CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:5173,http://localhost:5174}
+  # Danh sách origin được phép gọi API (phân cách bằng dấu phẩy, không dùng *).
+  # Gateway là nơi xử lý CORS; tên cũ CORS_ALLOWED_ORIGINS vẫn được đọc nếu chưa đặt biến mới.
+  APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:5173,http://localhost:5174}}
   # Link gửi trong email (verify / reset password / đổi email) — frontend.
   # Production đổi thành domain thật.
   APP_FRONTEND_URL: ${APP_FRONTEND_URL:-http://localhost:5173}
@@ -328,8 +329,17 @@ services:
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       STRIPE_CURRENCY: ${STRIPE_CURRENCY:-vnd}
-      STRIPE_SUCCESS_URL: ${STRIPE_SUCCESS_URL:-http://localhost:5173/dat-ve/ket-qua}
-      STRIPE_CANCEL_URL: ${STRIPE_CANCEL_URL:-http://localhost:5173/dat-ve/ket-qua?status=cancelled}
+      # Mặc định dựng từ APP_FRONTEND_URL, chỉ đặt riêng khi cần khác
+      STRIPE_SUCCESS_URL: ${STRIPE_SUCCESS_URL:-${APP_FRONTEND_URL:-http://localhost:5173}/dat-ve/ket-qua}
+      STRIPE_CANCEL_URL: ${STRIPE_CANCEL_URL:-${APP_FRONTEND_URL:-http://localhost:5173}/dat-ve/ket-qua?status=cancelled}
+      # VNPay sandbox. Thiếu TMN_CODE/HASH_SECRET thì API VNPay trả 502, Stripe vẫn chạy.
+      VNPAY_TMN_CODE: ${VNPAY_TMN_CODE:-}
+      VNPAY_HASH_SECRET: ${VNPAY_HASH_SECRET:-}
+      VNPAY_PAY_URL: ${VNPAY_PAY_URL:-https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html}
+      VNPAY_RETURN_URL: ${VNPAY_RETURN_URL:-${APP_FRONTEND_URL:-http://localhost:5173}/payment/vnpay-return}
+      VNPAY_EXPIRE_MINUTES: ${VNPAY_EXPIRE_MINUTES:-${SEAT_HOLD_MINUTES:-10}}
+      # CHỈ DEV: trang return cũng chốt đơn khi IPN chưa tới được máy local
+      VNPAY_CONFIRM_ON_RETURN: ${VNPAY_CONFIRM_ON_RETURN:-false}
     depends_on:
       discovery-server:
         condition: service_started
@@ -370,9 +380,9 @@ services:
       USER_SERVICE_URI: http://user-service:8082
       BOOKING_SERVICE_URI: http://booking-service:8083
       PAYMENT_SERVICE_URI: http://payment-service:8084
-      # CORS do gateway chặn. Dùng chung biến với auth/user-service để chỉ
-      # khai báo danh sách domain một lần. KHÔNG dùng "*".
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:5173,http://localhost:5174}
+      # CORS xử lý DUY NHẤT ở gateway (service phía sau không nhận header Origin).
+      # KHÔNG dùng "*". Tên cũ CORS_ALLOWED_ORIGINS vẫn được đọc.
+      APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:5173,http://localhost:5174}}
       # TCP peer tin cậy. KHÔNG khớp thì gateway xoá X-Forwarded-For và KHÔNG ghi
       # IP thật, khiến mọi người dùng chung một IP. Production sau nginx/ALB thì
       # đổi sang dải IP của proxy đó.

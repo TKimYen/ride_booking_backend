@@ -3,6 +3,10 @@ package com.ridebooking.booking.controller;
 import com.ridebooking.booking.dto.BookingResponse;
 import com.ridebooking.booking.dto.InternalBookingResponse;
 import com.ridebooking.booking.dto.InternalPaymentRequest;
+import com.ridebooking.booking.dto.InternalPaymentView;
+import com.ridebooking.booking.dto.InternalPendingPaymentRequest;
+import com.ridebooking.booking.dto.InternalSettlePaymentRequest;
+import com.ridebooking.booking.dto.InternalSettlePaymentResult;
 import com.ridebooking.booking.service.BookingService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -11,6 +15,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,6 +24,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -87,6 +93,56 @@ public class InternalBookingController {
             @Valid @RequestBody InternalPaymentRequest request) {
         requireKey(key);
         return ResponseEntity.ok(bookingService.confirmPayment(bookingId, request));
+    }
+
+    @Operation(summary = "Tạo giao dịch PENDING trước khi chuyển sang cổng (VNPay)",
+            description = """
+                    Số tiền lấy từ `totalPrice` của đơn. `transactionNo` là mã tham chiếu payment-service
+                    sinh (VNPay: `vnp_TxnRef`), UNIQUE theo cổng.
+                    """)
+    @ApiResponses({
+            @ApiResponse(responseCode = "201", description = "Đã tạo giao dịch PENDING"),
+            @ApiResponse(responseCode = "403", description = "Sai X-Internal-Key"),
+            @ApiResponse(responseCode = "404", description = "Không có đơn"),
+            @ApiResponse(responseCode = "409", description = "Đơn không còn chờ thanh toán / trùng mã giao dịch")})
+    @PostMapping("/{bookingId}/payments")
+    public ResponseEntity<InternalPaymentView> createPendingPayment(
+            @RequestHeader(value = "X-Internal-Key", required = false) String key,
+            @PathVariable Integer bookingId,
+            @Valid @RequestBody InternalPendingPaymentRequest request) {
+        requireKey(key);
+        return ResponseEntity.status(HttpStatus.CREATED).body(bookingService.createPendingPayment(bookingId, request));
+    }
+
+    @Operation(summary = "Tra giao dịch theo mã tham chiếu")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Thành công"),
+            @ApiResponse(responseCode = "403", description = "Sai X-Internal-Key"),
+            @ApiResponse(responseCode = "404", description = "Không có giao dịch")})
+    @GetMapping("/payments/by-transaction")
+    public ResponseEntity<InternalPaymentView> findPayment(
+            @RequestHeader(value = "X-Internal-Key", required = false) String key,
+            @RequestParam String gateway,
+            @RequestParam String transactionNo) {
+        requireKey(key);
+        return ResponseEntity.ok(bookingService.findPayment(gateway, transactionNo));
+    }
+
+    @Operation(summary = "Chốt giao dịch theo callback của cổng (idempotent, khoá dòng)",
+            description = """
+                    payment-service gọi sau khi đã kiểm chữ ký IPN. Trả `outcome`:
+                    CONFIRMED, FAILED_RECORDED, ALREADY_PROCESSED, INVALID_AMOUNT hoặc NEEDS_REFUND.
+                    """)
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Đã xử lý, xem outcome"),
+            @ApiResponse(responseCode = "403", description = "Sai X-Internal-Key"),
+            @ApiResponse(responseCode = "404", description = "Không có giao dịch")})
+    @PostMapping("/payments/settle")
+    public ResponseEntity<InternalSettlePaymentResult> settlePayment(
+            @RequestHeader(value = "X-Internal-Key", required = false) String key,
+            @Valid @RequestBody InternalSettlePaymentRequest request) {
+        requireKey(key);
+        return ResponseEntity.ok(bookingService.settleGatewayPayment(request));
     }
 
     private void requireKey(String key) {

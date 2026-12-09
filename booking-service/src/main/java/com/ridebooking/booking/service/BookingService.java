@@ -6,6 +6,10 @@ import com.ridebooking.booking.dto.BookingResponse;
 import com.ridebooking.booking.dto.HoldSeatsRequest;
 import com.ridebooking.booking.dto.InternalBookingResponse;
 import com.ridebooking.booking.dto.InternalPaymentRequest;
+import com.ridebooking.booking.dto.InternalPaymentView;
+import com.ridebooking.booking.dto.InternalPendingPaymentRequest;
+import com.ridebooking.booking.dto.InternalSettlePaymentRequest;
+import com.ridebooking.booking.dto.InternalSettlePaymentResult;
 import com.ridebooking.booking.dto.PageResponse;
 import com.ridebooking.booking.dto.PaymentRequest;
 import com.ridebooking.booking.dto.TripCancellationResponse.RefundItem;
@@ -83,6 +87,8 @@ public class BookingService {
     private static final int MAX_SEATS_PER_BOOKING = 10;
     private static final int MAX_PAGE_SIZE = 100;
     private static final String SUCCESS_RESPONSE_CODE = "00";
+    /** response_code của giao dịch cổng đã thu tiền nhưng đơn không chốt được, cần hoàn. */
+    static final String NEED_REFUND_RESPONSE_CODE = "NEED_REFUND";
 
     private final BookingRepository bookingRepository;
     private final BookingDetailRepository bookingDetailRepository;
@@ -396,6 +402,105 @@ public class BookingService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Không tìm thấy đơn đặt vé với id " + bookingId));
         return InternalBookingResponse.from(booking, guestCanAccess(booking, guestToken));
+    }
+
+    /**
+     * Tạo giao dịch PENDING trước khi chuyển khách sang cổng (VNPay). Số tiền lấy
+     * từ đơn, không từ payment-service. Đơn phải còn PENDING và chưa hết hạn.
+     */
+    @Transactional
+    public InternalPaymentView createPendingPayment(Integer bookingId, InternalPendingPaymentRequest request) {
+        LocalDateTime now = LocalDateTime.now();
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy đơn đặt vé với id " + bookingId));
+        if (booking.getStatus() == BookingStatus.PAID) {
+            throw new ConflictException("Đơn #" + bookingId + " đã được thanh toán");
+        }
+        if (booking.getStatus() != BookingStatus.PENDING || isExpired(booking, now)) {
+            throw new ConflictException(
+                    "Đơn #" + bookingId + " không còn ở trạng thái chờ thanh toán hoặc đã hết hạn giữ ghế");
+        }
+        PaymentGateway gateway = parseGateway(request.gateway());
+        String transactionNo = request.transactionNo().trim();
+        if (paymentRepository.findByPaymentGatewayAndTransactionNo(gateway, transactionNo).isPresent()) {
+            throw new ConflictException("Mã giao dịch " + transactionNo + " đã tồn tại");
+        }
+        Payment payment = paymentRepository.save(buildPayment(booking, gateway, transactionNo,
+                null, null, PaymentStatus.PENDING, now));
+        return InternalPaymentView.from(payment);
+    }
+
+    /** Tra giao dịch theo mã tham chiếu (VNPay: {@code vnp_TxnRef}). */
+    public InternalPaymentView findPayment(String gatewayRaw, String transactionNo) {
+        PaymentGateway gateway = parseGateway(gatewayRaw);
+        return paymentRepository.findByPaymentGatewayAndTransactionNo(gateway, transactionNo)
+                .map(InternalPaymentView::from)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy giao dịch " + transactionNo));
+    }
+
+    /**
+     * Chốt một giao dịch PENDING theo callback của cổng (IPN VNPay). Idempotent và
+     * an toàn khi gọi trùng đồng thời: dòng {@code payments} bị khoá trước khi đọc
+     * trạng thái, lần gọi sau thấy giao dịch đã xử lý và trả {@code ALREADY_PROCESSED}.
+     *
+     * <p>Thành công dùng CHUNG {@link #settleSuccess} với Stripe (ghế BOOKED, đơn
+     * PAID, tăng lượt dùng khuyến mãi, phát {@link TicketPaidEvent}). Thất bại chỉ
+     * ghi FAILED, đơn giữ PENDING: khách thử lại được tới khi hết hạn giữ ghế, sau
+     * đó {@code BookingExpiryJob} trả ghế như mọi đơn bỏ dở.
+     */
+    @Transactional
+    public InternalSettlePaymentResult settleGatewayPayment(InternalSettlePaymentRequest request) {
+        LocalDateTime now = LocalDateTime.now();
+        PaymentGateway gateway = parseGateway(request.gateway());
+        String transactionNo = request.transactionNo().trim();
+        Payment payment = paymentRepository.findForUpdate(gateway, transactionNo)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy giao dịch " + transactionNo));
+        Booking booking = payment.getBooking();
+
+        // Thứ tự kiểm tra theo mẫu IPN của VNPay: đơn -> số tiền -> trạng thái.
+        if (payment.getAmount().compareTo(request.amount()) != 0) {
+            return settleResult(InternalSettlePaymentResult.Outcome.INVALID_AMOUNT, payment);
+        }
+        if (payment.getStatus() != PaymentStatus.PENDING) {
+            return settleResult(InternalSettlePaymentResult.Outcome.ALREADY_PROCESSED, payment);
+        }
+
+        payment.setBankCode(request.bankCode());
+        payment.setResponseCode(request.responseCode());
+        payment.setGatewayTransactionNo(request.gatewayTransactionNo());
+        payment.setPaidAt(request.paidAt());
+
+        if (!Boolean.TRUE.equals(request.success())) {
+            payment.setStatus(PaymentStatus.FAILED);
+            paymentRepository.save(payment);
+            return settleResult(InternalSettlePaymentResult.Outcome.FAILED_RECORDED, payment);
+        }
+
+        if (booking.getStatus() == BookingStatus.PENDING && !isExpired(booking, now)) {
+            try {
+                List<BookingDetail> details = bookingDetailRepository.findByBookingIdWithSeat(booking.getId());
+                settleSuccess(booking, details, gateway, transactionNo,
+                        request.bankCode(), SUCCESS_RESPONSE_CODE, now);
+                return settleResult(InternalSettlePaymentResult.Outcome.CONFIRMED, payment);
+            } catch (ConflictException ex) {
+                // settleSuccess ném trước khi sửa gì (ghế không còn HOLDING): rơi xuống nhánh hoàn tiền.
+            }
+        }
+
+        // Tiền đã bị trừ nhưng không bán được ghế: KHÔNG ghi SUCCESS (sẽ lẫn vào doanh
+        // thu), đánh dấu riêng để payment-service/admin hoàn tiền.
+        payment.setStatus(PaymentStatus.FAILED);
+        payment.setResponseCode(NEED_REFUND_RESPONSE_CODE);
+        paymentRepository.save(payment);
+        return settleResult(InternalSettlePaymentResult.Outcome.NEEDS_REFUND, payment);
+    }
+
+    private InternalSettlePaymentResult settleResult(InternalSettlePaymentResult.Outcome outcome, Payment payment) {
+        return new InternalSettlePaymentResult(outcome, payment.getBooking().getId(),
+                payment.getBooking().getStatus().name(), payment.getStatus().name());
     }
 
 

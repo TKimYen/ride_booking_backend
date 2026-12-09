@@ -364,12 +364,13 @@ Script cần có `curl`, `python3` và `docker`.
 | **`JWT_SECRET`**                                    | _(bắt buộc đổi)_                          | ≥ 32 ký tự. `auth` / `user` / `booking` / `payment` **bắt buộc dùng chung** |
 | **`INTERNAL_API_KEY`**                              | _(bắt buộc đổi)_                          | Khoá header `X-Internal-Key` giữa các service                               |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD`                    | `admin@ridebooking.local` / `Admin@12345` | Tài khoản admin tạo lúc khởi động                                           |
-| `CORS_ALLOWED_ORIGINS`                              | `localhost:3000,localhost:5173`           | Danh sách origin được phép (không dùng `*`)                                 |
+| `APP_CORS_ALLOWED_ORIGINS`                          | `localhost:3000,localhost:5173`           | Origin được phép, phân tách dấu phẩy (không dùng `*`). CORS chỉ xử lý ở api-gateway; tên cũ `CORS_ALLOWED_ORIGINS` vẫn đọc được |
 | `APP_FRONTEND_URL`                                  | `http://localhost:5173`                   | Domain frontend dựng link trong email                                       |
 | `MAIL_*`                                            | Mailpit                                   | Đổi sang SMTP thật (Gmail/SES/Brevo)                                        |
 | `SEAT_HOLD_MINUTES`                                 | `10`                                      | Thời gian giữ ghế (đồng hồ đếm ngược + job trả ghế)                         |
 | `STRIPE_SECRET_KEY`                                 | _(rỗng)_                                  | Rỗng thì service vẫn lên nhưng API thanh toán trả `502`                     |
 | `STRIPE_WEBHOOK_SECRET`                             | _(rỗng)_                                  | Bắt buộc để webhook Stripe xác thực được                                    |
+| `VNPAY_TMN_CODE` / `VNPAY_HASH_SECRET`              | _(rỗng)_                                  | Rỗng thì API VNPay trả `502`, Stripe không ảnh hưởng. Xem mục "Thanh toán VNPay sandbox" |
 | `GATEWAY_IP`                                        | `172.28.0.10`                             | IP tĩnh của gateway — đổi thì **phải đổi cả `AUTH_TRUSTED_PROXY_IPS`**      |
 | `DOCKER_SUBNET`                                     | `172.28.0.0/24`                           | Subnet cố định cho Docker network                                           |
 
@@ -396,6 +397,64 @@ Test webhook ở local bằng Stripe CLI:
 ```bash
 stripe listen --forward-to localhost:8084/api/payments/webhook
 ```
+
+### Thanh toán VNPay sandbox (tuỳ chọn)
+
+Chạy song song với Stripe (API 2.1.0, tài liệu: https://sandbox.vnpaytest.vn/apis/docs/gioi-thieu/).
+Thiếu `VNPAY_TMN_CODE` / `VNPAY_HASH_SECRET` thì payment-service log cảnh báo lúc khởi động và
+`POST /api/payments/vnpay/create` trả `502`, Stripe vẫn chạy bình thường.
+
+**Biến môi trường** (chỉ đặt trong `.env`, KHÔNG commit giá trị thật):
+
+| Biến | Mặc định | Ý nghĩa |
+| --- | --- | --- |
+| `VNPAY_TMN_CODE` | _(rỗng)_ | Mã website VNPay gửi qua email khi đăng ký sandbox |
+| `VNPAY_HASH_SECRET` | _(rỗng)_ | Chuỗi bí mật ký HMAC-SHA512 |
+| `VNPAY_PAY_URL` | `https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html` | Trang thanh toán |
+| `VNPAY_RETURN_URL` | `${APP_FRONTEND_URL}/payment/vnpay-return` | Trang frontend VNPay đưa khách về |
+| `VNPAY_EXPIRE_MINUTES` | `SEAT_HOLD_MINUTES` (10) | Hạn giao dịch trên cổng (không vượt hạn giữ ghế còn lại) |
+| `VNPAY_CONFIRM_ON_RETURN` | `false` | **Chỉ dev**, xem bên dưới |
+
+**Luồng**
+
+1. Frontend gọi `POST /api/payments/vnpay/create {bookingId}` (JWT hoặc `X-Guest-Token`). payment-service
+   lấy số tiền từ booking-service, tạo giao dịch `PENDING` (method `VNPAY`, `transaction_no` = `vnp_TxnRef`
+   dạng `<mã vé>_<epoch ms>`), trả `paymentUrl` đã ký.
+2. Khách trả tiền trên VNPay. VNPay gọi **IPN** `GET /api/payments/vnpay/ipn` (server-to-server, không JWT):
+   kiểm chữ ký, khoá dòng `payments`, rồi chốt đơn bằng **cùng hàm** với webhook Stripe (đơn `PAID`, ghế
+   `BOOKED`, tăng lượt dùng khuyến mãi, gửi email vé). Gọi lặp an toàn: lần sau trả `02`.
+   Giao dịch thất bại → `FAILED`, đơn vẫn `PENDING` để khách thử lại tới hết hạn giữ ghế.
+   Tiền về sau khi đơn đã hết hạn → giao dịch `FAILED` với `response_code = NEED_REFUND` và log ERROR
+   (hoàn tiền VNPay tự động chưa làm: TODO, hiện admin hoàn tay trên cổng merchant).
+3. VNPay đưa khách về `VNPAY_RETURN_URL`. Frontend gửi nguyên query `vnp_*` cho
+   `GET /api/payments/vnpay/return` để kiểm chữ ký (KHÔNG cập nhật DB), rồi poll trạng thái đơn.
+
+**Khai báo IPN URL với VNPay**
+
+Backend phải truy cập được từ Internet. Chạy Cloudflare Tunnel trỏ vào gateway:
+
+```bash
+cloudflared tunnel --url http://localhost:8088
+# -> https://<ten>.trycloudflare.com
+```
+
+Rồi khai báo IPN URL trong trang quản trị merchant sandbox (hoặc gửi VNPay qua email):
+`https://<ten>.trycloudflare.com/api/payments/vnpay/ipn`
+
+> URL `trycloudflare.com` **đổi mỗi lần chạy lại tunnel**. Mỗi lần đổi phải: cập nhật IPN URL ở VNPay,
+> đặt lại `VITE_API_URL` trên Vercel rồi Redeploy frontend.
+
+**Thẻ test (sandbox)**
+
+| Ngân hàng | Số thẻ | Tên chủ thẻ | Ngày phát hành | OTP |
+| --- | --- | --- | --- | --- |
+| NCB | `9704198526191432198` | `NGUYEN VAN A` | `07/15` | `123456` |
+
+**Chế độ dev `VNPAY_CONFIRM_ON_RETURN=true`**
+
+Khi chạy hoàn toàn trên máy (VNPay không gọi IPN tới được), bật cờ này để trang return cũng chốt đơn
+bằng cùng hàm idempotent với IPN. **Chỉ dùng khi dev/demo local**: tham số return đi qua trình duyệt
+của khách, production phải để `false` và chỉ tin IPN.
 
 ---
 
@@ -538,7 +597,7 @@ Những thứ **an toàn cho local nhưng BẮT BUỘC phải đổi khi deploy*
 2. `ADMIN_PASSWORD` — không dùng `Admin@12345`.
 3. `MAIL_*` → SMTP thật; `EMAIL_VERIFY_REQUIRED_FOR_LOGIN` mặc định là `true`.
 4. Schema: Flyway tự chạy khi khởi động, không cần thao tác. Không bật `SEED_ENABLED`.
-5. `CORS_ALLOWED_ORIGINS` → domain thật (không dùng `*`).
+5. `APP_CORS_ALLOWED_ORIGINS` → domain thật (không dùng `*`).
 6. `GATEWAY_TRUSTED_PROXIES` / `AUTH_TRUSTED_PROXY_IPS` → IP của nginx/ALB thật.
    Nếu không khai đúng, **mọi người dùng bị ghi nhận chung một IP** và giới hạn
    đăng nhập/email biến thành giới hạn toàn cục.

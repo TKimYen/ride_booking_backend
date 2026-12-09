@@ -73,6 +73,71 @@ public class BookingClient {
         }
     }
 
+    /** Tạo giao dịch PENDING (VNPay) trước khi chuyển khách sang cổng. */
+    public GatewayPaymentView createPendingPayment(Integer bookingId, PendingPaymentCommand command) {
+        try {
+            GatewayPaymentView view = bookingRestClient.post()
+                    .uri("/api/internal/bookings/{bookingId}/payments", bookingId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(command)
+                    .retrieve()
+                    .body(GatewayPaymentView.class);
+            if (view == null) {
+                throw new PaymentGatewayException("booking-service trả về dữ liệu rỗng cho đơn #" + bookingId);
+            }
+            return view;
+        } catch (RestClientResponseException ex) {
+            throw translate(ex, bookingId);
+        }
+    }
+
+    /** Tra giao dịch theo mã tham chiếu. Không có thì ném {@link ResourceNotFoundException}. */
+    public GatewayPaymentView findPayment(String gateway, String transactionNo) {
+        try {
+            GatewayPaymentView view = bookingRestClient.get()
+                    .uri(uri -> uri.path("/api/internal/bookings/payments/by-transaction")
+                            .queryParam("gateway", gateway)
+                            .queryParam("transactionNo", transactionNo)
+                            .build())
+                    .retrieve()
+                    .body(GatewayPaymentView.class);
+            if (view == null) {
+                throw new PaymentGatewayException("booking-service trả về dữ liệu rỗng cho giao dịch " + transactionNo);
+            }
+            return view;
+        } catch (RestClientResponseException ex) {
+            throw translatePayment(ex, transactionNo);
+        }
+    }
+
+    /** Chốt giao dịch theo callback cổng (idempotent ở booking-service). */
+    public SettlePaymentResult settlePayment(SettlePaymentCommand command) {
+        try {
+            SettlePaymentResult result = bookingRestClient.post()
+                    .uri("/api/internal/bookings/payments/settle")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(command)
+                    .retrieve()
+                    .body(SettlePaymentResult.class);
+            if (result == null) {
+                throw new PaymentGatewayException(
+                        "booking-service trả về dữ liệu rỗng cho giao dịch " + command.transactionNo());
+            }
+            return result;
+        } catch (RestClientResponseException ex) {
+            throw translatePayment(ex, command.transactionNo());
+        }
+    }
+
+    private RuntimeException translatePayment(RestClientResponseException ex, String transactionNo) {
+        if (ex.getStatusCode().value() == 404) {
+            String message = extractMessage(ex);
+            return new ResourceNotFoundException(
+                    message != null ? message : "Không tìm thấy giao dịch " + transactionNo);
+        }
+        return translate(ex, null);
+    }
+
     private RuntimeException translate(RestClientResponseException ex, Integer bookingId) {
         int status = ex.getStatusCode().value();
         String message = extractMessage(ex);

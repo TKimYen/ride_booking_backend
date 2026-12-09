@@ -22,6 +22,7 @@ import java.time.LocalDateTime;
  */
 public record InternalBookingResponse(
         Integer id,
+        String bookingCode,
         Integer userId,
         BigDecimal totalPrice,
         String currency,
@@ -36,6 +37,7 @@ public record InternalBookingResponse(
                 && booking.getExpiresAt().isAfter(LocalDateTime.now());
         return new InternalBookingResponse(
                 booking.getId(),
+                booking.getBookingCode(),
                 booking.getUserId(),
                 booking.getTotalPrice(),
                 "VND",

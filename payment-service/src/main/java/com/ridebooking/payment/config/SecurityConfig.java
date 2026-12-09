@@ -43,6 +43,10 @@ public class SecurityConfig {
                         // Webhook Stripe không có người dùng đăng nhập; bảo vệ bằng chữ ký
                         // Stripe-Signature xác thực trong StripeService.
                         .requestMatchers(HttpMethod.POST, "/api/payments/webhook").permitAll()
+                        // VNPay gọi IPN server-to-server (không JWT) và trang return chỉ kiểm
+                        // chữ ký: cả hai bảo vệ bằng vnp_SecureHash trong VnpayService.
+                        .requestMatchers(HttpMethod.GET, "/api/payments/vnpay/ipn", "/api/payments/vnpay/return")
+                        .permitAll()
                         // Khách vãng lai không có JWT: mở checkout khi có X-Guest-Token,
                         // booking-service mới là nơi so token với đơn. Không có header thì
                         // vẫn 401 như cũ.
@@ -50,6 +54,10 @@ public class SecurityConfig {
                                 request -> StringUtils.hasText(request.getHeader(PaymentController.GUEST_TOKEN_HEADER)),
                                 PathPatternRequestMatcher.withDefaults()
                                         .matcher(HttpMethod.POST, "/api/payments/checkout-session"))).permitAll()
+                        .requestMatchers(new AndRequestMatcher(
+                                request -> StringUtils.hasText(request.getHeader(PaymentController.GUEST_TOKEN_HEADER)),
+                                PathPatternRequestMatcher.withDefaults()
+                                        .matcher(HttpMethod.POST, "/api/payments/vnpay/create"))).permitAll()
                         .requestMatchers("/actuator/health/**", "/actuator/info", "/actuator/prometheus").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/error").permitAll()

@@ -11,13 +11,11 @@ import com.stripe.model.Event;
 import com.stripe.model.checkout.Session;
 import java.math.BigDecimal;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
 /** Nghiệp vụ thanh toán: mở phiên Stripe và chốt đơn khi Stripe báo đã thu tiền. */
@@ -48,19 +46,7 @@ public class PaymentService {
     public CheckoutSessionResponse createCheckoutSession(Integer bookingId, AuthenticatedUser user,
                                                          String guestToken) {
         BookingPaymentView booking = bookingClient.getForPayment(bookingId, guestToken);
-
-        boolean allowed = booking.hasGuestAccess()
-                || (user != null && (user.isAdmin() || Objects.equals(booking.userId(), user.id())));
-        if (!allowed) {
-            throw new AccessDeniedException("Bạn không có quyền thanh toán đơn này");
-        }
-        if (!booking.payable()) {
-            if ("PAID".equalsIgnoreCase(booking.status())) {
-                throw new ConflictException("Đơn #" + bookingId + " đã được thanh toán");
-            }
-            throw new ConflictException(
-                    "Đơn #" + bookingId + " không còn ở trạng thái chờ thanh toán hoặc đã hết hạn giữ ghế");
-        }
+        PaymentGuards.requirePayable(booking, user, bookingId);
 
         Session session = stripeService.createCheckoutSession(
                 booking.id(), user == null ? null : user.id(), booking.totalPrice().longValue());

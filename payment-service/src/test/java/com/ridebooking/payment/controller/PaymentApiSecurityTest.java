@@ -1,7 +1,9 @@
 package com.ridebooking.payment.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.DisplayName;
@@ -22,7 +24,9 @@ import org.springframework.test.web.servlet.MockMvc;
 @SpringBootTest(properties = {
         "eureka.client.enabled=false",
         "app.stripe.webhook-secret=whsec_test",
-        "app.clients.booking-service.base-url=http://localhost:9"
+        "app.clients.booking-service.base-url=http://localhost:9",
+        "vnpay.tmn-code=TESTTMN1",
+        "vnpay.hash-secret=TESTSECRETKEY0123456789ABCDEFGHIJ"
 })
 @AutoConfigureMockMvc
 @DisplayName("Bảo mật API payment-service")
@@ -69,5 +73,36 @@ class PaymentApiSecurityTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"id\":\"evt_test\"}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("IPN VNPay không cần JWT; sai chữ ký -> 200 RspCode 97")
+    void vnpayIpnIsPublicButChecksSignature() throws Exception {
+        mockMvc.perform(get("/api/payments/vnpay/ipn")
+                        .param("vnp_TxnRef", "ABC_1")
+                        .param("vnp_Amount", "100")
+                        .param("vnp_SecureHash", "deadbeef"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.RspCode").value("97"))
+                .andExpect(jsonPath("$.Message").value("Invalid Checksum"));
+    }
+
+    @Test
+    @DisplayName("Tạo thanh toán VNPay mà không có token -> 401")
+    void vnpayCreateRequiresAuthentication() throws Exception {
+        mockMvc.perform(post("/api/payments/vnpay/create")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"bookingId\":1}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("Tạo thanh toán VNPay: khách vãng lai có X-Guest-Token qua được tầng bảo mật")
+    void vnpayCreateAcceptsGuestTokenHeader() throws Exception {
+        mockMvc.perform(post("/api/payments/vnpay/create")
+                        .header("X-Guest-Token", "some-guest-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"bookingId\":1}"))
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(401));
     }
 }

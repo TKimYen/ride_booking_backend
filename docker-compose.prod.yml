@@ -22,7 +22,7 @@ x-prod-env: &prod-env
   JWT_SECRET: ${JWT_SECRET:?Thiếu JWT_SECRET (tối thiểu 32 ký tự ngẫu nhiên)}
   INTERNAL_API_KEY: ${INTERNAL_API_KEY:?Thiếu INTERNAL_API_KEY}
   # Domain frontend thật, ví dụ https://xego.vercel.app — phân cách bằng dấu phẩy, KHÔNG dùng *
-  CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?Thiếu CORS_ALLOWED_ORIGINS (domain frontend)}
+  APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-${CORS_ALLOWED_ORIGINS:?Thiếu APP_CORS_ALLOWED_ORIGINS (domain frontend)}}
   APP_FRONTEND_URL: ${APP_FRONTEND_URL:?Thiếu APP_FRONTEND_URL (link trong email)}
 
 services:
@@ -124,15 +124,21 @@ services:
       <<: *prod-env
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:?Thiếu STRIPE_SECRET_KEY (sk_test_... cho staging)}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:?Thiếu STRIPE_WEBHOOK_SECRET (whsec_...)}
-      # Trang kết quả trên frontend thật
-      STRIPE_SUCCESS_URL: ${STRIPE_SUCCESS_URL:?Thiếu STRIPE_SUCCESS_URL}
-      STRIPE_CANCEL_URL: ${STRIPE_CANCEL_URL:?Thiếu STRIPE_CANCEL_URL}
+      # Trang kết quả trên frontend thật (mặc định dựng từ APP_FRONTEND_URL)
+      STRIPE_SUCCESS_URL: ${STRIPE_SUCCESS_URL:-${APP_FRONTEND_URL}/dat-ve/ket-qua}
+      STRIPE_CANCEL_URL: ${STRIPE_CANCEL_URL:-${APP_FRONTEND_URL}/dat-ve/ket-qua?status=cancelled}
+      # VNPay: tuỳ chọn. Để trống thì chỉ Stripe hoạt động.
+      VNPAY_TMN_CODE: ${VNPAY_TMN_CODE:-}
+      VNPAY_HASH_SECRET: ${VNPAY_HASH_SECRET:-}
+      VNPAY_PAY_URL: ${VNPAY_PAY_URL:-https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html}
+      VNPAY_RETURN_URL: ${VNPAY_RETURN_URL:-${APP_FRONTEND_URL}/payment/vnpay-return}
+      VNPAY_CONFIRM_ON_RETURN: "false"
     ports: !reset []
     restart: always
 
   api-gateway:
     environment:
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?Thiếu CORS_ALLOWED_ORIGINS (domain frontend)}
+      APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-${CORS_ALLOWED_ORIGINS:?Thiếu APP_CORS_ALLOWED_ORIGINS (domain frontend)}}
       # Sau nginx/Caddy trên cùng VPS: TCP peer là bridge gateway của Docker.
       # Sau proxy khác (Render, ALB) thì đổi sang dải IP của proxy đó.
       GATEWAY_TRUSTED_PROXIES: '${GATEWAY_TRUSTED_PROXIES:-(172\.28\.0\.1|127\.0\.0\.1)}'

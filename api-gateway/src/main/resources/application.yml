@@ -49,7 +49,15 @@ spring:
           # "http://localhost:5173, http://localhost:5173" và chặn MỌI request từ
           # frontend. RETAIN_UNIQUE giữ mỗi giá trị một lần, nên vẫn giữ được
           # Expose-Headers (Retry-After) mà chỉ service phía sau gửi.
+          #
+          # Gateway là nơi DUY NHẤT xử lý CORS (CorsConfig, biến APP_CORS_ALLOWED_ORIGINS).
+          # Xoá Origin trước khi chuyển xuống service: request tới service không còn là
+          # "CORS request", nên service không thêm header CORS lần hai và cũng không trả
+          # 403 "Invalid CORS request" khi danh sách origin của nó lệch với gateway
+          # (ví dụ quên thêm domain Vercel vào service). Preflight OPTIONS do gateway trả
+          # luôn, không xuống service. Dedupe giữ lại làm lưới an toàn.
           default-filters:
+            - RemoveRequestHeader=Origin
             - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials Access-Control-Expose-Headers, RETAIN_UNIQUE
           # ---- Định tuyến ----
           # Spring Cloud Gateway 5.x dùng namespace "gateway.server.webflux"
@@ -116,9 +124,11 @@ spring:
               uri: ${BOOKING_SERVICE_URI:http://localhost:8083}
               predicates:
                 - Path=/api/trips/**,/api/bookings/**,/api/seats/**,/api/locations/**,/api/routes/**,/api/bus-companies/**,/api/stop-points/**,/api/amenities/**,/api/reviews/**,/api/promotions/**,/api/admin/trips/**,/api/admin/routes/**,/api/admin/bus-companies/**,/api/admin/locations/**,/api/admin/bookings/**,/api/admin/promotions/**,/api/admin/amenities/**,/api/admin/reviews/**,/api/admin/stats/**
-            # ---- Payment service (Stripe Checkout + webhook) ----
-            # checkout-session cần JWT; webhook Stripe gọi trực tiếp vào service,
-            # xác thực bằng chữ ký Stripe-Signature (không qua JWT).
+            # ---- Payment service (Stripe Checkout + webhook, VNPay) ----
+            # checkout-session / vnpay/create cần JWT hoặc X-Guest-Token; webhook Stripe
+            # và IPN VNPay (GET /api/payments/vnpay/ipn) do cổng gọi thẳng, không JWT,
+            # xác thực bằng chữ ký (Stripe-Signature / vnp_SecureHash) ở payment-service.
+            # Gateway không kiểm JWT và không giới hạn tần suất nên IPN đi qua được.
             # KHÔNG route /api/internal/** của booking-service ra ngoài.
             - id: payment-service
               uri: ${PAYMENT_SERVICE_URI:http://localhost:8084}

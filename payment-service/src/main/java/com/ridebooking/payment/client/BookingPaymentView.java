@@ -23,7 +23,15 @@ public record BookingPaymentView(
         boolean payable,
         // true = đơn của khách vãng lai và X-Guest-Token chuyển tiếp khớp đơn.
         // Boolean (không phải boolean): booking-service bản cũ không gửi field này -> null = false.
-        Boolean guestAccess) {
+        Boolean guestAccess,
+        // Mã vé, dùng làm tiền tố vnp_TxnRef. null với booking-service bản cũ.
+        String bookingCode) {
+
+    /** Giữ chữ ký cũ (trước khi có bookingCode) cho code/test đang dùng. */
+    public BookingPaymentView(Integer id, Integer userId, BigDecimal totalPrice, String currency, String status,
+                              LocalDateTime expiresAt, boolean payable, Boolean guestAccess) {
+        this(id, userId, totalPrice, currency, status, expiresAt, payable, guestAccess, null);
+    }
 
     public boolean hasGuestAccess() {
         return Boolean.TRUE.equals(guestAccess);

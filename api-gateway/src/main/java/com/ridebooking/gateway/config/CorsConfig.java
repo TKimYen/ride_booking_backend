@@ -18,11 +18,19 @@ import org.springframework.web.util.pattern.PathPatternParser;
  * gọi được API kèm cookie/header của người dùng. Danh sách origin lấy từ
  * {@code CORS_ALLOWED_ORIGINS}, cùng biến đó mà auth-service và user-service dùng,
  * nên chỉ cần khai báo một chỗ cho cả hệ thống.
+ *
+ * <p>Đây là NƠI DUY NHẤT xử lý CORS cho request đi qua gateway: route mặc định
+ * xoá header {@code Origin} trước khi chuyển xuống service (xem application.yml),
+ * nên service phía sau không thêm {@code Access-Control-Allow-Origin} lần nữa và
+ * cũng không chặn origin chỉ vì danh sách của nó lệch với gateway.
+ *
+ * <p>Biến chính: {@code APP_CORS_ALLOWED_ORIGINS} (phân tách dấu phẩy). Tên cũ
+ * {@code CORS_ALLOWED_ORIGINS} vẫn được đọc nếu chưa đặt biến mới.
  */
 @Configuration
 public class CorsConfig {
 
-    @Value("${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}")
+    @Value("${APP_CORS_ALLOWED_ORIGINS:${CORS_ALLOWED_ORIGINS:http://localhost:5173}}")
     private String allowedOrigins;
 
     @Bean
@@ -60,7 +68,7 @@ public class CorsConfig {
         }
         if (origins.contains("*")) {
             throw new IllegalStateException(
-                    "CORS_ALLOWED_ORIGINS chứa '*'. Không được phép: kết hợp với "
+                    "APP_CORS_ALLOWED_ORIGINS chứa '*'. Không được phép: kết hợp với "
                             + "credentials sẽ cho phép mọi trang web gọi API. "
                             + "Hãy liệt kê từng domain thật.");
         }
