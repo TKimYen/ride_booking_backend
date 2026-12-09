@@ -28,12 +28,6 @@ public class VnpayProperties {
     /** Hạn của giao dịch trên cổng, mặc định bằng thời gian giữ ghế. Biến VNPAY_EXPIRE_MINUTES. */
     private int expireMinutes = 10;
 
-    /**
-     * CHỈ DÙNG KHI DEV: trang return cũng chốt đơn (cùng hàm idempotent với IPN)
-     * khi IPN chưa gọi tới được máy local. Biến VNPAY_CONFIRM_ON_RETURN, mặc định false.
-     */
-    private boolean confirmOnReturn = false;
-
     public boolean isConfigured() {
         return tmnCode != null && !tmnCode.isBlank() && hashSecret != null && !hashSecret.isBlank();
     }
@@ -76,13 +70,5 @@ public class VnpayProperties {
 
     public void setExpireMinutes(int expireMinutes) {
         this.expireMinutes = expireMinutes;
-    }
-
-    public boolean isConfirmOnReturn() {
-        return confirmOnReturn;
-    }
-
-    public void setConfirmOnReturn(boolean confirmOnReturn) {
-        this.confirmOnReturn = confirmOnReturn;
     }
 }

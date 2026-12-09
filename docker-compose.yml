@@ -338,8 +338,6 @@ services:
       VNPAY_PAY_URL: ${VNPAY_PAY_URL:-https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html}
       VNPAY_RETURN_URL: ${VNPAY_RETURN_URL:-${APP_FRONTEND_URL:-http://localhost:5173}/payment/vnpay-return}
       VNPAY_EXPIRE_MINUTES: ${VNPAY_EXPIRE_MINUTES:-${SEAT_HOLD_MINUTES:-10}}
-      # CHỈ DEV: trang return cũng chốt đơn khi IPN chưa tới được máy local
-      VNPAY_CONFIRM_ON_RETURN: ${VNPAY_CONFIRM_ON_RETURN:-false}
     depends_on:
       discovery-server:
         condition: service_started

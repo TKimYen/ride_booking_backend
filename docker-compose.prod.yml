@@ -132,7 +132,6 @@ services:
       VNPAY_HASH_SECRET: ${VNPAY_HASH_SECRET:-}
       VNPAY_PAY_URL: ${VNPAY_PAY_URL:-https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html}
       VNPAY_RETURN_URL: ${VNPAY_RETURN_URL:-${APP_FRONTEND_URL}/payment/vnpay-return}
-      VNPAY_CONFIRM_ON_RETURN: "false"
     ports: !reset []
     restart: always
 

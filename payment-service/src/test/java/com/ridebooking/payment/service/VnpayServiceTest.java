@@ -266,16 +266,87 @@ class VnpayServiceTest {
     // ------------------------------------------------------------------ return
 
     @Test
-    @DisplayName("Return: chỉ kiểm chữ ký, KHÔNG chốt đơn khi tắt VNPAY_CONFIRM_ON_RETURN")
-    void returnDoesNotSettleByDefault() {
+    @DisplayName("Return thành công: chữ ký đúng + mã 00 -> chốt đơn PAID với đúng số tiền")
+    void returnSettlesSuccessfulPayment() {
+        when(bookingClient.settlePayment(any())).thenReturn(result(SettlePaymentResult.CONFIRMED));
+        when(bookingClient.findPayment("VNPAY", TXN)).thenReturn(paymentView("SUCCESS", "PAID"));
+
+        VnpayReturnResponse response = service.verifyReturn(signedIpn("00", "00", "35000000"));
+
+        ArgumentCaptor<SettlePaymentCommand> cmd = ArgumentCaptor.forClass(SettlePaymentCommand.class);
+        verify(bookingClient).settlePayment(cmd.capture());
+        assertThat(cmd.getValue().success()).isTrue();
+        assertThat(cmd.getValue().amount()).isEqualByComparingTo("350000");
+        assertThat(cmd.getValue().transactionNo()).isEqualTo(TXN);
+        assertThat(response.validSignature()).isTrue();
+        assertThat(response.success()).isTrue();
+        assertThat(response.bookingId()).isEqualTo(7);
+        assertThat(response.bookingStatus()).isEqualTo("PAID");
+        assertThat(response.paymentStatus()).isEqualTo("SUCCESS");
+    }
+
+    @Test
+    @DisplayName("Return gọi lại (F5 / IPN đã chốt trước): ALREADY_PROCESSED, vẫn báo PAID")
+    void returnIsIdempotent() {
+        when(bookingClient.settlePayment(any())).thenReturn(result(SettlePaymentResult.ALREADY_PROCESSED));
+        when(bookingClient.findPayment("VNPAY", TXN)).thenReturn(paymentView("SUCCESS", "PAID"));
+
+        VnpayReturnResponse response = service.verifyReturn(signedIpn("00", "00", "35000000"));
+
+        assertThat(response.success()).isTrue();
+        assertThat(response.bookingStatus()).isEqualTo("PAID");
+    }
+
+    @Test
+    @DisplayName("Return mã lỗi (24 huỷ): gửi success=false để ghi FAILED, đơn vẫn PENDING")
+    void returnRecordsFailure() {
+        when(bookingClient.settlePayment(any())).thenReturn(
+                new SettlePaymentResult(SettlePaymentResult.FAILED_RECORDED, 7, "PENDING", "FAILED"));
+        when(bookingClient.findPayment("VNPAY", TXN)).thenReturn(paymentView("FAILED", "PENDING"));
+
+        VnpayReturnResponse response = service.verifyReturn(signedIpn("24", "02", "35000000"));
+
+        ArgumentCaptor<SettlePaymentCommand> cmd = ArgumentCaptor.forClass(SettlePaymentCommand.class);
+        verify(bookingClient).settlePayment(cmd.capture());
+        assertThat(cmd.getValue().success()).isFalse();
+        assertThat(response.success()).isFalse();
+        assertThat(response.bookingStatus()).isEqualTo("PENDING");
+    }
+
+    @Test
+    @DisplayName("Return sai số tiền: không chốt, success=false")
+    void returnRejectsWrongAmount() {
+        when(bookingClient.settlePayment(any())).thenReturn(
+                new SettlePaymentResult(SettlePaymentResult.INVALID_AMOUNT, 7, "PENDING", "PENDING"));
+        when(bookingClient.findPayment("VNPAY", TXN)).thenReturn(paymentView("PENDING", "PENDING"));
+
+        VnpayReturnResponse response = service.verifyReturn(signedIpn("00", "00", "100"));
+
+        assertThat(response.validSignature()).isTrue();
+        assertThat(response.success()).isFalse();
+        assertThat(response.message()).contains("Số tiền");
+        assertThat(response.bookingStatus()).isEqualTo("PENDING");
+    }
+
+    @Test
+    @DisplayName("Return: booking-service lỗi khi chốt -> không ném, trả trạng thái đọc lại")
+    void returnSurvivesSettleError() {
+        when(bookingClient.settlePayment(any())).thenThrow(new RuntimeException("timeout"));
         when(bookingClient.findPayment("VNPAY", TXN)).thenReturn(paymentView("PENDING", "PENDING"));
 
         VnpayReturnResponse response = service.verifyReturn(signedIpn("00", "00", "35000000"));
 
         assertThat(response.validSignature()).isTrue();
-        assertThat(response.success()).isTrue();
-        assertThat(response.bookingId()).isEqualTo(7);
-        verify(bookingClient, never()).settlePayment(any());
+        assertThat(response.bookingStatus()).isEqualTo("PENDING");
+    }
+
+    @Test
+    @DisplayName("Return cho giao dịch không tồn tại -> 404")
+    void returnUnknownTxn() {
+        when(bookingClient.settlePayment(any())).thenThrow(new ResourceNotFoundException("x"));
+
+        assertThatThrownBy(() -> service.verifyReturn(signedIpn("00", "00", "35000000")))
+                .isInstanceOf(ResourceNotFoundException.class);
     }
 
     @Test
@@ -289,19 +360,7 @@ class VnpayServiceTest {
         assertThat(response.validSignature()).isFalse();
         assertThat(response.success()).isFalse();
         verify(bookingClient, never()).findPayment(any(), any());
-    }
-
-    @Test
-    @DisplayName("Return với VNPAY_CONFIRM_ON_RETURN=true dùng cùng hàm chốt idempotent như IPN")
-    void returnSettlesInDevMode() {
-        properties.setConfirmOnReturn(true);
-        when(bookingClient.settlePayment(any())).thenReturn(result(SettlePaymentResult.CONFIRMED));
-        when(bookingClient.findPayment("VNPAY", TXN)).thenReturn(paymentView("SUCCESS", "PAID"));
-
-        VnpayReturnResponse response = service.verifyReturn(signedIpn("00", "00", "35000000"));
-
-        verify(bookingClient).settlePayment(any());
-        assertThat(response.bookingStatus()).isEqualTo("PAID");
+        verify(bookingClient, never()).settlePayment(any());
     }
 
     // ------------------------------------------------------------------ helpers

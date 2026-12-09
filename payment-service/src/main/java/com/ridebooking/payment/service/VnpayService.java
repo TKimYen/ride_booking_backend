@@ -36,9 +36,10 @@ import org.springframework.stereotype.Service;
  * Thanh toán qua VNPay (API 2.1.0, sandbox: https://sandbox.vnpaytest.vn/apis/docs/gioi-thieu/).
  *
  * <p>Luồng: {@link #createPayment} tạo giao dịch PENDING ở booking-service rồi trả
- * URL đã ký; khách trả tiền trên VNPay; VNPay gọi IPN ({@link #handleIpn}) — đây là
- * nơi DUY NHẤT chốt đơn; trang return ({@link #verifyReturn}) chỉ kiểm chữ ký để
- * hiển thị, trừ khi bật cờ dev {@code VNPAY_CONFIRM_ON_RETURN}.
+ * URL đã ký; khách trả tiền trên VNPay rồi được đưa về trang return
+ * ({@link #verifyReturn}), nơi chốt đơn (sandbox không sửa được IPN URL). IPN
+ * ({@link #handleIpn}) vẫn giữ cho môi trường thật; cả hai gọi cùng hàm chốt
+ * idempotent nên đơn chỉ được cập nhật một lần dù bên nào tới trước.
  *
  * <p>Giống Stripe, payment-service không có database: giao dịch nằm ở bảng
  * {@code payments} của booking-service, chốt đơn dùng chung hàm với Stripe ở đó.
@@ -209,8 +210,8 @@ public class VnpayService {
     }
 
     /**
-     * Chốt giao dịch ở booking-service (idempotent, khoá dòng). Dùng chung cho IPN và
-     * cho return khi bật {@code VNPAY_CONFIRM_ON_RETURN}. Chữ ký phải được kiểm trước.
+     * Chốt giao dịch ở booking-service (idempotent, khoá dòng, so số tiền). Dùng chung
+     * cho IPN và trang return. Chữ ký phải được kiểm trước.
      */
     private SettlePaymentResult settle(Map<String, String> params) {
         String txnRef = params.get("vnp_TxnRef");
@@ -278,8 +279,13 @@ public class VnpayService {
     // ------------------------------------------------------------------ return
 
     /**
-     * Trang return: chỉ kiểm chữ ký và trả trạng thái để frontend hiển thị. KHÔNG cập
-     * nhật DB, trừ chế độ dev {@code VNPAY_CONFIRM_ON_RETURN=true}.
+     * Trang return: kiểm chữ ký rồi chốt giao dịch bằng CÙNG hàm idempotent với IPN
+     * (booking-service khoá dòng, so số tiền, chỉ chốt khi còn PENDING), sau đó trả
+     * trạng thái hiện tại để frontend hiển thị.
+     *
+     * <p>Sandbox không cho sửa IPN URL nên return là nơi chốt đơn chính; khi có IPN
+     * thật, bên nào tới sau sẽ nhận {@code ALREADY_PROCESSED} và không đổi gì thêm.
+     * Khách tải lại trang return cũng an toàn vì cùng lý do.
      */
     public VnpayReturnResponse verifyReturn(Map<String, String> params) {
         requireConfigured();
@@ -287,21 +293,38 @@ public class VnpayService {
         String responseCode = params.get("vnp_ResponseCode");
         String transactionStatus = params.get("vnp_TransactionStatus");
         if (!VnpaySigner.verify(params, properties.getHashSecret())) {
+            log.warn("Return VNPay sai chữ ký, txnRef={}", txnRef);
             return new VnpayReturnResponse(false, false, null, null, txnRef, responseCode, transactionStatus,
                     null, null, null, "Chữ ký VNPay không hợp lệ, không thể xác nhận kết quả");
         }
-        if (properties.isConfirmOnReturn()) {
-            try {
-                settle(params);
-            } catch (RuntimeException ex) {
-                log.warn("VNPAY_CONFIRM_ON_RETURN: không chốt được giao dịch {}: {}", txnRef, ex.getMessage());
-            }
+        if (txnRef == null || txnRef.isBlank()) {
+            throw new ResourceNotFoundException("Thiếu vnp_TxnRef");
         }
-        GatewayPaymentView payment = bookingClient.findPayment(GATEWAY, txnRef == null ? "" : txnRef.trim());
+
         boolean success = SUCCESS.equals(responseCode) && SUCCESS.equals(transactionStatus);
+        String message = describe(responseCode);
+        try {
+            SettlePaymentResult result = settle(params);
+            if (SettlePaymentResult.INVALID_AMOUNT.equals(result.outcome())) {
+                success = false;
+                message = "Số tiền VNPay trả về không khớp với giao dịch, đơn chưa được xác nhận";
+            } else if (SettlePaymentResult.NEEDS_REFUND.equals(result.outcome())) {
+                message = "VNPay đã trừ tiền nhưng đơn đã hết hạn giữ ghế / đã huỷ. Vui lòng liên hệ để được hoàn tiền";
+            }
+        } catch (InvalidAmountException ex) {
+            success = false;
+            message = "Số tiền VNPay trả về không hợp lệ, đơn chưa được xác nhận";
+        } catch (ResourceNotFoundException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            // booking-service lỗi / chậm: không chặn trang return, trạng thái thật đọc lại bên dưới.
+            log.error("Return VNPay: không chốt được giao dịch {}", txnRef, ex);
+        }
+
+        GatewayPaymentView payment = bookingClient.findPayment(GATEWAY, txnRef.trim());
         return new VnpayReturnResponse(true, success, payment.bookingId(), payment.bookingCode(), txnRef,
                 responseCode, transactionStatus, payment.amount(), payment.bookingStatus(), payment.status(),
-                describe(responseCode));
+                message);
     }
 
     /** Thông điệp tiếng Việt cho vnp_ResponseCode (bảng mã trong tài liệu VNPay). */

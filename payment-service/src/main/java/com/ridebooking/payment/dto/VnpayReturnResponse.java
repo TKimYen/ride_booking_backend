@@ -4,8 +4,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 
 /**
- * Kết quả kiểm tra tham số VNPay đưa về trang return. Chỉ để hiển thị: trạng thái
- * đơn thật do IPN cập nhật, frontend nên poll đơn cho tới khi rời PENDING.
+ * Kết quả xử lý tham số VNPay đưa về trang return (đã kiểm chữ ký và chốt đơn nếu
+ * hợp lệ). {@code bookingStatus}/{@code paymentStatus} là trạng thái sau khi chốt.
  */
 public record VnpayReturnResponse(
         @Schema(description = "Chữ ký hợp lệ") boolean validSignature,

@@ -75,7 +75,8 @@ public class VnpayController {
                     `{"RspCode","Message"}`: 00 đã ghi nhận, 01 không có giao dịch, 02 đã xử lý,
                     04 sai số tiền, 97 sai chữ ký, 99 lỗi khác. Gọi lặp lại an toàn (idempotent).
 
-                    URL khai với VNPay: `https://<tunnel>/api/payments/vnpay/ipn`.
+                    URL khai với VNPay: `https://<tunnel>/api/payments/vnpay/ipn`. Sandbox hiện không
+                    sửa được IPN URL nên đơn được chốt ở `/return`; endpoint này giữ cho môi trường thật.
                     """)
     @SecurityRequirements
     @GetMapping("/ipn")
@@ -83,11 +84,12 @@ public class VnpayController {
         return ResponseEntity.ok(vnpayService.handleIpn(params).toBody());
     }
 
-    @Operation(summary = "Kiểm tra tham số VNPay đưa về trang return",
+    @Operation(summary = "Xác nhận kết quả VNPay ở trang return và chốt đơn",
             description = """
-                    Frontend chuyển nguyên query `vnp_*` sang đây. Chỉ kiểm chữ ký và trả trạng thái
-                    để hiển thị, KHÔNG cập nhật đơn (đơn do IPN chốt). Ngoại lệ dev:
-                    `VNPAY_CONFIRM_ON_RETURN=true` thì chốt luôn bằng cùng hàm idempotent với IPN.
+                    Frontend chuyển nguyên query `vnp_*` sang đây. Kiểm `vnp_SecureHash`, so số tiền
+                    với giao dịch đã lưu, và nếu `vnp_ResponseCode` = `vnp_TransactionStatus` = 00 thì
+                    chốt đơn thành PAID bằng cùng hàm idempotent với IPN (chỉ chốt khi giao dịch còn
+                    PENDING, gọi lại / IPN tới sau không cập nhật lần hai). Trả trạng thái hiện tại.
                     """)
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Đã kiểm tra, xem validSignature/success"),

@@ -413,21 +413,24 @@ Thiếu `VNPAY_TMN_CODE` / `VNPAY_HASH_SECRET` thì payment-service log cảnh b
 | `VNPAY_PAY_URL` | `https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html` | Trang thanh toán |
 | `VNPAY_RETURN_URL` | `${APP_FRONTEND_URL}/payment/vnpay-return` | Trang frontend VNPay đưa khách về |
 | `VNPAY_EXPIRE_MINUTES` | `SEAT_HOLD_MINUTES` (10) | Hạn giao dịch trên cổng (không vượt hạn giữ ghế còn lại) |
-| `VNPAY_CONFIRM_ON_RETURN` | `false` | **Chỉ dev**, xem bên dưới |
 
 **Luồng**
 
 1. Frontend gọi `POST /api/payments/vnpay/create {bookingId}` (JWT hoặc `X-Guest-Token`). payment-service
    lấy số tiền từ booking-service, tạo giao dịch `PENDING` (method `VNPAY`, `transaction_no` = `vnp_TxnRef`
    dạng `<mã vé>_<epoch ms>`), trả `paymentUrl` đã ký.
-2. Khách trả tiền trên VNPay. VNPay gọi **IPN** `GET /api/payments/vnpay/ipn` (server-to-server, không JWT):
-   kiểm chữ ký, khoá dòng `payments`, rồi chốt đơn bằng **cùng hàm** với webhook Stripe (đơn `PAID`, ghế
-   `BOOKED`, tăng lượt dùng khuyến mãi, gửi email vé). Gọi lặp an toàn: lần sau trả `02`.
+2. Khách trả tiền trên VNPay rồi được đưa về `VNPAY_RETURN_URL` (`/payment/vnpay-return`). Frontend gửi
+   nguyên query `vnp_*` cho `GET /api/payments/vnpay/return`. payment-service kiểm `vnp_SecureHash`, rồi
+   booking-service khoá dòng `payments`, so số tiền (`vnp_Amount / 100`) với giao dịch, và chỉ khi
+   `vnp_ResponseCode = 00` và `vnp_TransactionStatus = 00` mới chốt đơn bằng **cùng hàm** với webhook Stripe
+   (đơn `PAID`, ghế `BOOKED`, tăng lượt dùng khuyến mãi, gửi email vé). Idempotent: chỉ chốt khi giao dịch
+   còn `PENDING`, nên tải lại trang return hay IPN tới sau đều không cập nhật lần hai.
    Giao dịch thất bại → `FAILED`, đơn vẫn `PENDING` để khách thử lại tới hết hạn giữ ghế.
    Tiền về sau khi đơn đã hết hạn → giao dịch `FAILED` với `response_code = NEED_REFUND` và log ERROR
    (hoàn tiền VNPay tự động chưa làm: TODO, hiện admin hoàn tay trên cổng merchant).
-3. VNPay đưa khách về `VNPAY_RETURN_URL`. Frontend gửi nguyên query `vnp_*` cho
-   `GET /api/payments/vnpay/return` để kiểm chữ ký (KHÔNG cập nhật DB), rồi poll trạng thái đơn.
+3. **IPN** `GET /api/payments/vnpay/ipn` (server-to-server, không JWT) vẫn được giữ cho môi trường thật:
+   chạy cùng hàm chốt ở bước 2, bên nào tới sau nhận `02` (đã xử lý). Sandbox hiện **không sửa được IPN
+   URL** nên đơn được chốt ở bước 2.
 
 **Khai báo IPN URL với VNPay**
 
@@ -450,11 +453,10 @@ Rồi khai báo IPN URL trong trang quản trị merchant sandbox (hoặc gửi 
 | --- | --- | --- | --- | --- |
 | NCB | `9704198526191432198` | `NGUYEN VAN A` | `07/15` | `123456` |
 
-**Chế độ dev `VNPAY_CONFIRM_ON_RETURN=true`**
-
-Khi chạy hoàn toàn trên máy (VNPay không gọi IPN tới được), bật cờ này để trang return cũng chốt đơn
-bằng cùng hàm idempotent với IPN. **Chỉ dùng khi dev/demo local**: tham số return đi qua trình duyệt
-của khách, production phải để `false` và chỉ tin IPN.
+> Return đi qua trình duyệt của khách nhưng vẫn an toàn để chốt đơn vì có chữ ký `vnp_SecureHash`
+> (chỉ VNPay và server biết `VNPAY_HASH_SECRET`) và số tiền được so với giao dịch đã lưu. Nếu khách đóng
+> trình duyệt trước khi về trang return thì đơn chỉ được chốt khi có IPN; không có IPN thì đơn hết hạn
+> giữ ghế và cần đối soát/hoàn tay trên cổng merchant.
 
 ---
 
