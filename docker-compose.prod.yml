@@ -69,6 +69,8 @@ services:
       DB_URL_PARAMS: ${AUTH_DB_URL_PARAMS:-}
       ADMIN_EMAIL: ${ADMIN_EMAIL:?Thiếu ADMIN_EMAIL}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Thiếu ADMIN_PASSWORD (đừng dùng mật khẩu mặc định)}
+      # Đăng nhập Google (tuỳ chọn): trùng VITE_GOOGLE_CLIENT_ID của frontend. Trống = tắt.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       MAIL_HOST: ${MAIL_HOST:?Thiếu MAIL_HOST (SMTP thật)}
       MAIL_PORT: ${MAIL_PORT:-587}
       MAIL_USERNAME: ${MAIL_USERNAME:?Thiếu MAIL_USERNAME}

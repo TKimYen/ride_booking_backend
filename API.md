@@ -221,6 +221,7 @@ Tất cả request `/api/**` (trừ register/login) cần header:
 |---|---|---|---|
 | POST | `/api/auth/register` | Public | Tạo tài khoản `USER`, gửi link xác minh; chưa trả token đăng nhập |
 | POST | `/api/auth/login` | Public | Đăng nhập, trả cả accessToken + refreshToken |
+| POST | `/api/auth/google` | Public | Đăng nhập Google: body `{ "credential": "<ID token>" }`, trả như `/login`. Email trùng thì tự liên kết, chưa có thì tạo tài khoản. 400 thiếu credential/chưa cấu hình, 401 token sai hoặc không liên kết được, 503 không tải được khoá Google |
 | POST | `/api/auth/refresh` | Public | Đổi cặp token (dùng refreshToken, **không** cần accessToken) |
 | POST | `/api/auth/logout` | User | Đăng xuất: gửi refreshToken để huỷ đúng phiên đó |
 | GET | `/api/auth/me` | User | Thông tin tài khoản của chính mình |

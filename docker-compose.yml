@@ -153,6 +153,8 @@ services:
       # Tài khoản admin tạo sẵn khi container auth-service khởi động.
       # Không có biến này thì database rỗng sẽ không tạo được admin đầu tiên.
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@ridebooking.local}
+      # Đăng nhập Google: trùng VITE_GOOGLE_CLIENT_ID của frontend. Trống = tắt.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin@12345}
       ADMIN_NAME: ${ADMIN_NAME:-Quản trị viên}
       # Hạn token: access 15 phút, refresh 7 ngày

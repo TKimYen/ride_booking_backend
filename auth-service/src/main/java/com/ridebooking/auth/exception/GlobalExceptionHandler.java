@@ -77,6 +77,12 @@ public class GlobalExceptionHandler {
     }
 
     /** Chưa xác minh email — 403 vì tài khoản có, quyền dùng chưa đủ. */
+    /** Dịch vụ bên ngoài (Google, user-service) không trả lời: lỗi tạm thời, thử lại được. */
+    @ExceptionHandler(RemoteServiceException.class)
+    public ResponseEntity<Map<String, Object>> handleRemote(RemoteServiceException ex, HttpServletRequest request) {
+        return build(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage(), request);
+    }
+
     @ExceptionHandler(EmailNotVerifiedException.class)
     public ResponseEntity<Map<String, Object>> handleNotVerified(EmailNotVerifiedException ex,
                                                                  HttpServletRequest request) {

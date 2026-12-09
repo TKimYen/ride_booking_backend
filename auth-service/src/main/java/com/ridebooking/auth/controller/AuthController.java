@@ -1,6 +1,7 @@
 package com.ridebooking.auth.controller;
 
 import com.ridebooking.auth.dto.AuthResponse;
+import com.ridebooking.auth.dto.GoogleLoginRequest;
 import com.ridebooking.auth.dto.ChangeEmailRequest;
 import com.ridebooking.auth.dto.ChangePasswordRequest;
 import com.ridebooking.auth.dto.ConfirmEmailChangeRequest;
@@ -16,6 +17,7 @@ import com.ridebooking.auth.dto.ResetPasswordRequest;
 import com.ridebooking.auth.dto.UserResponse;
 import com.ridebooking.auth.security.AuthenticatedUser;
 import com.ridebooking.auth.service.AuthService;
+import com.ridebooking.auth.service.GoogleLoginService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -55,9 +57,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
+    private final GoogleLoginService googleLoginService;
 
-    public AuthController(AuthService authService) {
+    public AuthController(AuthService authService, GoogleLoginService googleLoginService) {
         this.authService = authService;
+        this.googleLoginService = googleLoginService;
     }
 
     @Operation(
@@ -93,6 +97,28 @@ public class AuthController {
     public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request,
                                               HttpServletRequest httpRequest) {
         return ResponseEntity.ok(authService.login(request, httpRequest.getHeader("User-Agent"), clientIp(httpRequest)));
+    }
+
+    @Operation(
+            summary = "Đăng nhập bằng Google",
+            description = """
+                    Gửi `credential` (ID token) mà Google Identity Services trả cho frontend.
+                    Server kiểm chữ ký bằng khoá công khai của Google và `aud` = `GOOGLE_CLIENT_ID`.
+                    Email đã có tài khoản thì tự liên kết và đăng nhập (chỉ với @gmail.com hoặc
+                    Google Workspace); chưa có thì tạo tài khoản USER đã xác minh email.
+                    Trả về cùng định dạng với `/login`.
+                    """)
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Đăng nhập thành công, kèm cặp token"),
+            @ApiResponse(responseCode = "400", description = "Thiếu credential hoặc chưa cấu hình GOOGLE_CLIENT_ID"),
+            @ApiResponse(responseCode = "401", description = "Token Google sai/hết hạn, email chưa xác minh, "
+                    + "hoặc email trùng tài khoản nhưng không liên kết được"),
+            @ApiResponse(responseCode = "503", description = "Không tải được khoá công khai của Google")})
+    @PostMapping("/google")
+    public ResponseEntity<AuthResponse> loginWithGoogle(@Valid @RequestBody GoogleLoginRequest request,
+                                                        HttpServletRequest httpRequest) {
+        return ResponseEntity.ok(googleLoginService.login(request.credential(),
+                httpRequest.getHeader("User-Agent"), clientIp(httpRequest)));
     }
 
     @Operation(

@@ -458,6 +458,30 @@ Rồi khai báo IPN URL trong trang quản trị merchant sandbox (hoặc gửi 
 > trình duyệt trước khi về trang return thì đơn chỉ được chốt khi có IPN; không có IPN thì đơn hết hạn
 > giữ ghế và cần đối soát/hoàn tay trên cổng merchant.
 
+### Đăng nhập Google (tuỳ chọn)
+
+Frontend dùng Google Identity Services lấy **ID token**, gửi lên `POST /api/auth/google`.
+auth-service kiểm chữ ký bằng khoá công khai của Google (JWKS, cache 60 phút), `iss`, `exp`
+và `aud` = `GOOGLE_CLIENT_ID`, rồi trả cặp token giống `/login`.
+
+| Biến | Đặt ở | Ghi chú |
+|---|---|---|
+| `GOOGLE_CLIENT_ID` | `.env` backend (auth-service) | OAuth Client ID loại *Web application*. Để trống thì endpoint trả 400, các luồng khác không ảnh hưởng |
+| `VITE_GOOGLE_CLIENT_ID` | `.env.local` frontend / Vercel | **Cùng giá trị** với `GOOGLE_CLIENT_ID` |
+
+Trên Google Cloud Console → *Credentials* → Client ID đó → **Authorized JavaScript origins**,
+thêm mọi origin chạy frontend, ví dụ `http://localhost:5173` và domain Vercel. Không cần
+redirect URI (dùng popup).
+
+Quy tắc tài khoản:
+- Email chưa có tài khoản: tạo tài khoản `USER`, **đã xác minh email**, mật khẩu ngẫu nhiên
+  không ai biết. Muốn đăng nhập bằng mật khẩu thì dùng "Quên mật khẩu" để đặt.
+- Email đã có tài khoản: **tự liên kết** và đăng nhập (tài khoản chưa xác minh sẽ được đánh dấu
+  đã xác minh, mật khẩu cũ giữ nguyên). Chỉ áp dụng khi Google có thẩm quyền về email đó:
+  địa chỉ `@gmail.com` hoặc tài khoản Google Workspace. Email bên thứ ba gắn vào tài khoản
+  Google (ví dụ `@yahoo.com`) thì trả 401, khách đăng nhập bằng mật khẩu.
+- Google báo `email_verified=false` thì từ chối.
+
 ---
 
 ## 11. Lệnh thường dùng

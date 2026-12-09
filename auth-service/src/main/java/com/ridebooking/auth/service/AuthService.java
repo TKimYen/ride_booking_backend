@@ -162,6 +162,18 @@ public class AuthService {
         return buildAuthResponse(user, userAgent, ipAddress);
     }
 
+    /**
+     * Cấp phiên cho tài khoản đã được xác thực bằng cách khác (đăng nhập Google):
+     * cập nhật lần đăng nhập cuối, đồng bộ hồ sơ sang user-service và phát cặp token,
+     * giống bước cuối của {@link #login}.
+     */
+    public AuthResponse issueSession(User user, String userAgent, String ipAddress) {
+        user.setLastLoginAt(LocalDateTime.now());
+        userRepository.save(user);
+        syncProfile(user, user.getFullName(), null, null, null);
+        return buildAuthResponse(user, userAgent, ipAddress);
+    }
+
     // KHÔNG bọc @Transactional: khi phát hiện tái sử dụng token, rotate() đã thu hồi
     // toàn bộ phiên rồi hàm ném InvalidRefreshTokenException. Nếu bọc transaction,
     // lệnh thu hồi sẽ bị rollback và tín hiệu "token bị đánh cắp" mất tác dụng.

@@ -49,6 +49,8 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/api/auth/register",
                                 "/api/auth/login",
+                                // ID token Google là bằng chứng, kiểm trong GoogleIdTokenVerifier.
+                                "/api/auth/google",
                                 // Endpoint refresh dùng chính refreshToken làm bằng chứng,
                                 // nên không được yêu cầu access token (access token thường
                                 // đã hết hạn đúng lúc cần refresh).
